@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Book Library</title>
+<style>
+:root{
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px);
+  padding-bottom:env(safe-area-inset-bottom,0px);
+  --bg:#f6f3ee;--surface:#fffdf9;--text:#1f2a37;--muted:#6b7280;
+  --line:#ddd6ca;--accent:#2f5d50;--accent-text:#ffffff;--danger:#b42318;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#14181d;--surface:#1c222a;--text:#e8ecf1;--muted:#98a2b3;
+    --line:#2f3844;--accent:#7cc4ae;--accent-text:#0f1a16;--danger:#f97066;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#14181d;--surface:#1c222a;--text:#e8ecf1;--muted:#98a2b3;
+  --line:#2f3844;--accent:#7cc4ae;--accent-text:#0f1a16;--danger:#f97066;
+  color-scheme:dark;
+}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*,*::before,*::after{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 Georgia,"Times New Roman",serif}
+button,input,select{font:inherit;color:inherit}
+.wrap{max-width:720px;margin:0 auto;padding:20px 16px 48px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px}
+h1{font-size:1.7rem;margin:0}
+button{cursor:pointer;border:1px solid var(--line);background:var(--surface);padding:8px 14px;border-radius:8px}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button.primary{background:var(--accent);color:var(--accent-text);border-color:var(--accent)}
+button.danger{color:var(--danger)}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:16px}
+.stat{padding:10px 6px;text-align:center;border-radius:8px}
+.stat b{display:block;font-size:1.4rem}
+.stat span{font-size:.8rem;color:var(--muted)}
+.stat.on{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+form{display:grid;grid-template-columns:1fr 1fr;gap:8px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:16px}
+form input,form select{padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);width:100%}
+form .full{grid-column:1/-1}
+.row{display:flex;gap:8px}
+.err{color:var(--danger);font-size:.9rem;margin:0;min-height:1.3em}
+.sortbar{display:flex;align-items:center;gap:8px;margin-bottom:10px;color:var(--muted)}
+.sortbar select{padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+li{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.info{min-width:0;flex:1 1 200px}
+.title{font-weight:bold;overflow-wrap:anywhere}
+.author{color:var(--muted);font-size:.95rem}
+.actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.actions select{padding:6px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.actions button{padding:6px 10px;font-size:.9rem}
+.empty{text-align:center;color:var(--muted);padding:28px 0}
+@media (max-width:480px){form{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Book Library</h1>
+    <button id="mode" type="button">Dark mode</button>
+  </header>
+
+  <div class="stats" id="stats"></div>
+
+  <form id="form" novalidate>
+    <input id="title" placeholder="Book title" aria-label="Book title">
+    <input id="author" placeholder="Author (optional)" aria-label="Author (optional)">
+    <select id="status" class="full" aria-label="Status">
+      <option>Want to Read</option><option>Reading</option><option>Finished</option>
+    </select>
+    <p class="err full" id="err" role="alert"></p>
+    <div class="row full">
+      <button class="primary" id="save" type="submit">Add book</button>
+      <button id="cancel" type="button" hidden>Cancel</button>
+    </div>
+  </form>
+
+  <div class="sortbar">
+    <label for="sort">Sort by</label>
+    <select id="sort">
+      <option value="new">Newest</option>
+      <option value="title">Title (A–Z)</option>
+    </select>
+  </div>
+
+  <ul id="list"></ul>
+</div>
+
+<script>
+var STATUSES = ["Want to Read", "Reading", "Finished"];
+var books = [];
+var nextId = 1;
+var editId = null;
+var filter = "All";
+
+var $ = function (id) { return document.getElementById(id); };
+
+function esc(s) {
+  return s.replace(/[&<>"']/g, function (c) {
+    return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];
+  });
+}
+
+function renderStats() {
+  var counts = { "All": books.length };
+  STATUSES.forEach(function (s) {
+    counts[s] = books.filter(function (b) { return b.status === s; }).length;
+  });
+  var labels = ["All"].concat(STATUSES);
+  $("stats").innerHTML = labels.map(function (l) {
+    return '<button type="button" class="stat' + (filter === l ? " on" : "") +
+      '" data-filter="' + l + '"><b>' + counts[l] + '</b><span>' +
+      (l === "All" ? "Total" : l) + '</span></button>';
+  }).join("");
+}
+
+function renderList() {
+  var items = books.filter(function (b) { return filter === "All" || b.status === filter; });
+  if ($("sort").value === "title") {
+    items.sort(function (a, b) { return a.title.localeCompare(b.title); });
+  } else {
+    items.sort(function (a, b) { return b.id - a.id; });
+  }
+  if (!items.length) {
+    $("list").innerHTML = '<li class="empty" style="justify-content:center">' +
+      (books.length ? "No books in this status." : "No books yet. Add your first book above.") + '</li>';
+    return;
+  }
+  $("list").innerHTML = items.map(function (b) {
+    var opts = STATUSES.map(function (s) {
+      return '<option' + (s === b.status ? " selected" : "") + '>' + s + '</option>';
+    }).join("");
+    return '<li data-id="' + b.id + '">' +
+      '<div class="info"><div class="title">' + esc(b.title) + '</div>' +
+      (b.author ? '<div class="author">' + esc(b.author) + '</div>' : '') + '</div>' +
+      '<div class="actions">' +
+      '<select data-act="status" aria-label="Change status">' + opts + '</select>' +
+      '<button type="button" data-act="edit">Edit</button>' +
+      '<button type="button" class="danger" data-act="delete">Delete</button>' +
+      '</div></li>';
+  }).join("");
+}
+
+function render() { renderStats(); renderList(); }
+
+function resetForm() {
+  editId = null;
+  $("form").reset();
+  $("err").textContent = "";
+  $("save").textContent = "Add book";
+  $("cancel").hidden = true;
+}
+
+$("form").addEventListener("submit", function (e) {
+  e.preventDefault();
+  var title = $("title").value.trim();
+  var author = $("author").value.trim();
+  var status = $("status").value;
+  if (!title) {
+    $("err").textContent = "Enter a book title.";
+    return;
+  }
+  if (editId === null) {
+    books.push({ id: nextId++, title: title, author: author, status: status });
+  } else {
+    var b = books.find(function (x) { return x.id === editId; });
+    b.title = title; b.author = author; b.status = status;
+  }
+  resetForm();
+  render();
+});
+
+$("cancel").addEventListener("click", resetForm);
+$("sort").addEventListener("change", renderList);
+
+$("stats").addEventListener("click", function (e) {
+  var btn = e.target.closest("[data-filter]");
+  if (!btn) return;
+  filter = btn.getAttribute("data-filter");
+  render();
+});
+
+$("list").addEventListener("click", function (e) {
+  var btn = e.target.closest("button[data-act]");
+  if (!btn) return;
+  var id = Number(btn.closest("li").getAttribute("data-id"));
+  var act = btn.getAttribute("data-act");
+  if (act === "delete") {
+    books = books.filter(function (b) { return b.id !== id; });
+    if (editId === id) resetForm();
+    render();
+  } else if (act === "edit") {
+    var b = books.find(function (x) { return x.id === id; });
+    editId = id;
+    $("title").value = b.title;
+    $("author").value = b.author;
+    $("status").value = b.status;
+    $("save").textContent = "Save changes";
+    $("cancel").hidden = false;
+    $("title").focus();
+  }
+});
+
+$("list").addEventListener("change", function (e) {
+  if (e.target.getAttribute("data-act") !== "status") return;
+  var id = Number(e.target.closest("li").getAttribute("data-id"));
+  var b = books.find(function (x) { return x.id === id; });
+  b.status = e.target.value;
+  render();
+});
+
+/* Light / dark mode */
+var root = document.documentElement;
+function isDark() {
+  var t = root.getAttribute("data-theme");
+  if (t) return t === "dark";
+  return window.matchMedia("(prefers-color-scheme: dark)").matches;
+}
+function updateModeLabel() { $("mode").textContent = isDark() ? "Light mode" : "Dark mode"; }
+$("mode").addEventListener("click", function () {
+  root.setAttribute("data-theme", isDark() ? "light" : "dark");
+  updateModeLabel();
+});
+updateModeLabel();
+
+render();
+</script>
+</body>
+</html>
